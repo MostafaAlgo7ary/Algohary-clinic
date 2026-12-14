@@ -434,7 +434,7 @@ window.SB_KEY = "sb_publishable_3X-EHtbvcg74XjbF7cTR_A_UqSeGUfC";
 <section class="screen" id="s-appts">
   <div class="topbar">
     <button class="iconbtn" onclick="go('home')"><svg><use href="#i-back"/></svg></button>
-    <div><div class="ttl">مواعيدي <span class="ver">v2.0</span></div><div class="sub" id="appts-sync">بيتحدّث لوحده</div></div>
+    <div><div class="ttl">مواعيدي <span class="ver">v2.3</span></div><div class="sub" id="appts-sync">بيتحدّث لوحده</div></div>
     <div style="flex:1"></div>
     <button class="iconbtn" id="btn-refresh" onclick="manualRefresh()" title="تحديث"><svg><use href="#i-sync"/></svg></button>
   </div>
@@ -474,6 +474,14 @@ function sbCall(path,opt){
   });
 }
 const sbRpc=(fn,args)=>sbCall("rpc/"+fn,{method:"POST",body:JSON.stringify(args||{})});
+
+/* ===== علامات مخفية في وصف الخدمة: [o:5] = ترتيب، [x] = محذوفة ===== */
+function metaOrd(d,fb){ const m=/\[o:(\d+)\]/.exec(String(d||"")); return m?+m[1]:(fb==null?9999:fb); }
+function metaClean(d){ return String(d||"").replace(/\[(?:o:\d+|x)\]/g," ").replace(/\s+/g," ").trim(); }
+function metaDeleted(d){ return /\[x\]/.test(String(d||"")); }
+function svcCmp(a,b){ return (a.ord-b.ord)||((a.sort||0)-(b.sort||0))||String(a.name).localeCompare(String(b.name),"ar"); }
+function metaWrite(d,ord,del){ const b=metaClean(d); return (b?b+" ":"")+"[o:"+((ord==null?0:ord))+"]"+(del?" [x]":""); }
+
 const CLOUD={from:18,to:21,days:[0,1,3],wa:null};
 /* ================= بيانات العيادة (من صفحة الفيسبوك الرسمية) ================= */
 const CLINIC={
@@ -497,6 +505,11 @@ const DEF_SVC=[{id:"s1",name:"كشف أطفال وحديثي الولادة",des
 function loadSvc(){
   let s=null; try{ s=JSON.parse(localStorage.getItem(KEY_SVC)); }catch(e){}
   if(!s||!s.length){ s=DEF_SVC; try{ localStorage.setItem(KEY_SVC,JSON.stringify(s)); }catch(e){} }
+  s=s.filter(function(x){ return !metaDeleted(x.desc); }).map(function(x,i){
+    return {id:x.id,name:x.name,desc:metaClean(x.desc),price:x.price,active:x.active,sort:x.sort,
+      ord:(x.ord!=null?x.ord:metaOrd(x.desc,i+1))};
+  });
+  s.sort(svcCmp);
   return s;
 }
 const KEY="otman_my_bookings_v1";  /* حجوزات صاحب الموبايل بس — مش كل حجوزات العيادة */
@@ -706,7 +719,7 @@ function retrySend(id){
 }
 
 /* ================= تحديث الحالات لحظيًا ================= */
-const APP_VER="2.0";
+const APP_VER="2.3";
 let pollTimer=null, pollBusy=false, lastSync=0;
 const isUuid=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v||""));
 function statusChip(st){
@@ -776,7 +789,7 @@ function refreshStatuses(manual){
   }).catch(e=>{
     const t=String((e&&e.body)||(e&&e.message)||"");
     if(t.indexOf("PGRST202")>=0||t.indexOf("Could not find")>=0){
-      banner('<b style="color:#8A5309">التحديث التلقائي مش مفعّل.</b> لازم تشغّل ملف <b>fix-booking-status.sql</b> في SQL Editor في سوبابيز مرة واحدة (٤ سطور)، وبعدها الحالة هتتحدّث لوحدها.');
+      banner('<b style="color:#8A5309">مش قادر أحدّث الحالة دلوقتي.</b> الحالة هتتحدّث لوحدها أول ما الاتصال يرجع، أو اضغط زرار التحديث فوق.');
     } else {
       banner('<b style="color:#8A5309">مش قادر أوصل للسحابة.</b> اتأكد من النت واضغط زرار التحديث اللي فوق.');
     }
@@ -833,9 +846,11 @@ function sbLoadPublic(){
   const note=document.getElementById('book-note');
   if(note) note.textContent="الحجز بيتبعت للعيادة على طول · المواعيد بتتأكد من التطبيق";
   return Promise.all([
-    sbCall("clinic_services?select=id,name,descr,price,active&active=eq.true&order=sort.asc,name.asc").then(rows=>{
+    sbCall("clinic_services?select=id,name,descr,price,active,sort&active=eq.true&order=sort.asc,name.asc").then(rows=>{
       if(!Array.isArray(rows)) return;
-      const s=rows.map(r=>({id:r.id,name:r.name,desc:r.descr||"",price:r.price==null?"":String(r.price),active:true}));
+      const s=rows.filter(r=>!metaDeleted(r.descr)).map(r=>({id:r.id,name:r.name,desc:metaClean(r.descr),
+        price:r.price==null?"":String(r.price),active:true,sort:r.sort,ord:metaOrd(r.descr,r.sort)}))
+        .sort(svcCmp);
       try{ localStorage.setItem(KEY_SVC,JSON.stringify(s)); }catch(e){}
       buildOptions(); renderSvcList(); loadBusy();
     }),
